@@ -10,8 +10,11 @@ export async function GET(request: Request) {
   if (month !== null && !isMonth(month)) return Response.json({ error: "Ungültiger Monat (Format: JJJJ-MM)." }, { status: 400 });
 
   try {
-    const receipts = await session.store.list(session.userId, month ? { month } : {});
-    const file = await receiptsWorkbook(receipts);
+    const [receipts, plans] = await Promise.all([
+      session.store.list(session.userId, month ? { month } : {}),
+      session.store.listPlans(session.userId, month ?? undefined),
+    ]);
+    const file = await receiptsWorkbook(receipts, plans);
     const name = `kassenbon-${month ?? "all"}-${new Date().toISOString().slice(0, 10)}.xlsx`;
     return new Response(new Uint8Array(file), {
       headers: {

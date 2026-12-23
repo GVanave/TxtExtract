@@ -2,15 +2,17 @@ import "server-only";
 
 import { and, asc, desc, eq, inArray, type SQL, sql } from "drizzle-orm";
 
+import type { BudgetLine, MonthPlan, PlanInput } from "../budget";
 import { categoryById, categoryBySlug, type CategorySlug, type CategorySource } from "../categories";
 import type { LineItem, Receipt, SavedLineItem, SavedReceipt } from "../receipt";
 import { type Db, getDb } from "./client";
-import { categoryMemory, receiptItems, receipts, storeAliases, stores, users } from "./schema";
+import { budgetLines, categoryMemory, monthPlans, receiptItems, receipts, storeAliases, stores, users } from "./schema";
 
 export { StoreError } from "./client";
 
 export type SaveMeta = { issues: string[]; model: string | null; imageName: string | null; rawExtraction?: unknown };
 export type MonthTotal = { month: string; totalCents: number; trips: number };
+export type PlanTotals = { month: string; savingGoalCents: number; incomeCents: number; fixedCents: number };
 export type DeletedReceipt = { receipt: SavedReceipt; rawExtraction: unknown };
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -409,6 +411,85 @@ export class ReceiptStore {
       .groupBy(month)
       .orderBy(month);
     return rows.map((r) => ({ month: r.month, totalCents: Number(r.totalCents), trips: Number(r.trips) }));
+  }
+  // --- monthly plans ----------------------------------------------------------------------------------
+
+  /** The plan for `month`, or null when none was saved. */
+  async getPlan(userId: string, month: string): Promise<MonthPlan | null> {
+    return (await this.listPlans(userId, month))[0] ?? null;
+  }
+
+  /** All plans (or only `month`'s), oldest first: for the Excel export. */
+  async listPlans(userId: string, month?: string): Promise<MonthPlan[]> {
+    const db = await this.db();
+    const [plans, lines] = await Promise.all([
+      db
+        .select()
+        .from(monthPlans)
+        .where(and(eq(monthPlans.userId, userId), month ? eq(monthPlans.month, month) : undefined))
+        .orderBy(asc(monthPlans.month)),
+      db
+        .select()
+        .from(budgetLines)
+        .where(and(eq(budgetLines.userId, userId), month ? eq(budgetLines.month, month) : undefined))
+        .orderBy(asc(budgetLines.position)),
+    ]);
+    const of = (m: string, kind: string): BudgetLine[] =>
+      lines.filter((l) => l.month === m && l.kind === kind).map((l) => ({ label: l.label, amountCents: l.amountCents }));
+    return plans.map((p) => ({ month: p.month, savingGoalCents: p.savingGoalCents, income: of(p.month, "income"), fixed: of(p.month, "fixed") }));
+  }
+
+  /** The most recent plan before `month`, used to start a new month with the same numbers. */
+  async previousPlan(userId: string, month: string): Promise<MonthPlan | null> {
+    const db = await this.db();
+    const [row] = await db
+      .select({ month: monthPlans.month })
+      .from(monthPlans)
+      .where(and(eq(monthPlans.userId, userId), sql`${monthPlans.month} < ${month}`))
+      .orderBy(desc(monthPlans.month))
+      .limit(1);
+    return row ? this.getPlan(userId, row.month) : null;
+  }
+
+  /** Saves the plan for `month`, replacing an earlier one. Lines without a name get "Einkommen" / "Fixkosten". */
+  async savePlan(userId: string, month: string, plan: PlanInput): Promise<MonthPlan> {
+    const db = await this.db();
+    await db.transaction(async (tx) => {
+      await tx
+        .insert(monthPlans)
+        .values({ userId, month, savingGoalCents: plan.savingGoalCents })
+        .onConflictDoUpdate({ target: [monthPlans.userId, monthPlans.month], set: { savingGoalCents: plan.savingGoalCents, updatedAt: sql`now()` } });
+      await tx.delete(budgetLines).where(and(eq(budgetLines.userId, userId), eq(budgetLines.month, month)));
+      const values = [
+        ...plan.income.map((l, i) => ({ kind: "income", label: l.label.trim() || "Einkommen", amountCents: l.amountCents, position: i + 1 })),
+        ...plan.fixed.map((l, i) => ({ kind: "fixed", label: l.label.trim() || "Fixkosten", amountCents: l.amountCents, position: i + 1 })),
+      ].map((v) => ({ ...v, userId, month }));
+      if (values.length) await tx.insert(budgetLines).values(values);
+    });
+    return (await this.getPlan(userId, month))!;
+  }
+
+  async deletePlan(userId: string, month: string): Promise<boolean> {
+    const db = await this.db();
+    const deleted = await db
+      .delete(monthPlans)
+      .where(and(eq(monthPlans.userId, userId), eq(monthPlans.month, month)))
+      .returning({ month: monthPlans.month });
+    return deleted.length > 0;
+  }
+
+  /** Income, fixed costs and saving goal per planned month, oldest first. */
+  async planTotals(userId: string): Promise<PlanTotals[]> {
+    const db = await this.db();
+    const sumOf = (kind: string) => sql<number>`coalesce(sum(${budgetLines.amountCents}) filter (where ${budgetLines.kind} = ${kind}), 0)::int`;
+    const rows = await db
+      .select({ month: monthPlans.month, savingGoalCents: monthPlans.savingGoalCents, incomeCents: sumOf("income"), fixedCents: sumOf("fixed") })
+      .from(monthPlans)
+      .leftJoin(budgetLines, and(eq(budgetLines.userId, monthPlans.userId), eq(budgetLines.month, monthPlans.month)))
+      .where(eq(monthPlans.userId, userId))
+      .groupBy(monthPlans.month, monthPlans.savingGoalCents)
+      .orderBy(monthPlans.month);
+    return rows.map((r) => ({ ...r, incomeCents: Number(r.incomeCents), fixedCents: Number(r.fixedCents) }));
   }
 }
 

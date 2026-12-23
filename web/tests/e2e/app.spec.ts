@@ -178,14 +178,15 @@ test("spending: 5-month chart, tap a month, open a category", async ({ page, req
   await deleteEverything(request);
 });
 
-test("enter a purchase without a receipt; it is dated today", async ({ page, request }) => {
+test("enter a purchase without a receipt, today or on an earlier day", async ({ page, request }) => {
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin" }).format(new Date());
   const germanToday = today.split("-").reverse().join(".");
 
   await page.goto("/");
   await page.getByRole("link", { name: /Kein Kassenbon\? Betrag eintippen/ }).click();
   await expect(page.getByRole("heading", { name: "Ohne Kassenbon eintragen" })).toBeVisible();
-  await expect(page.getByText(/^Datum: heute, /)).toBeVisible();
+  await expect(page.getByLabel("Datum")).toHaveValue(today);
+  await expect(page.getByText(/^Heute, /)).toBeVisible();
 
   // A wrong amount is explained, not saved.
   await page.getByRole("button", { name: "Speichern" }).click();
@@ -205,15 +206,75 @@ test("enter a purchase without a receipt; it is dated today", async ({ page, req
   await expect(page.getByText(new RegExp(`^${germanToday.replace(/\./g, "\\.")} · \\d{2}:\\d{2} Uhr$`))).toBeVisible();
   await expect(page.getByLabel("Zeile 1 Kategorie")).toHaveValue("bakery");
 
-  // The browser cannot choose another date, and amounts are checked on the server too.
-  const sneaky = await request.post("/api/receipts/manual", { data: { amount: 2, date: "2020-01-01" } });
-  expect(sneaky.status()).toBe(201);
-  expect((await sneaky.json()).saved.date).toBe(today);
+  // A purchase from the past: pick an earlier day.
+  await page.goto("/manual");
+  await page.getByLabel("Betrag (€)").fill("15");
+  await page.getByLabel("Datum").fill("2026-03-14");
+  await expect(page.getByText("Samstag, 14. März", { exact: false })).toBeVisible();
+  await page.getByRole("button", { name: "Speichern" }).click();
+  await expect(page.getByRole("heading", { name: "Gespeichert" })).toBeVisible();
+  await expect(page.getByText(/Samstag, 14\. März/)).toBeVisible();
+
+  // Days in the future are refused on the server too, and amounts are checked there as well.
+  const past = await request.post("/api/receipts/manual", { data: { amount: 2, date: "2020-01-01" } });
+  expect(past.status()).toBe(201);
+  expect((await past.json()).saved).toMatchObject({ date: "2020-01-01", time: null });
+  const future = await request.post("/api/receipts/manual", { data: { amount: 2, date: "2999-01-01" } });
+  expect(future.status()).toBe(400);
+  expect((await future.json()).error).toMatch(/Zukunft/);
   expect((await request.post("/api/receipts/manual", { data: { amount: -3 } })).status()).toBe(400);
   expect((await request.post("/api/receipts/manual", { data: { amount: 1.999 } })).status()).toBe(400);
 
   await page.goto("/receipts");
   await expect(page.getByText("ohne Kassenbon").first()).toBeVisible();
+  await deleteEverything(request);
+});
+
+test("monthly plan: income, saving goal, fixed costs and what is left", async ({ page, request }) => {
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin" }).format(new Date());
+  const month = today.slice(0, 7);
+  await seed(request, "LIDL", today, [line("WOCHENEINKAUF", 60, { category: "pantry" })]);
+
+  await page.goto("/spending");
+  await expect(page.getByText(/^Kein Monatsplan für /)).toBeVisible();
+  await page.getByRole("link", { name: "Monatsplan anlegen" }).click();
+  await expect(page.getByRole("heading", { name: "Monatsplan" })).toBeVisible();
+
+  await page.getByLabel("Einkommen Zeile 1 Betrag").fill("2.500"); // German thousands: 2.500 €
+  await page.getByLabel(/^Sparziel/).fill("500");
+  await expect(page.getByLabel("Fixkosten Zeile 1 Bezeichnung")).toHaveValue("Miete");
+  await page.getByLabel("Fixkosten Zeile 1 Betrag").fill("700");
+  await page.getByLabel("Fixkosten Zeile 2 Bezeichnung").fill("Strom");
+  await page.getByLabel("Fixkosten Zeile 2 Betrag").fill("200");
+  await expect(page.getByText(/^Bleibt im .* zum Einkaufen$/)).toBeVisible();
+  await expect(page.getByText(/^1\.100,00\s€$/).first()).toBeVisible();
+
+  await page.getByRole("button", { name: "Plan speichern" }).click();
+  await expect(page.getByText("Plan gespeichert")).toBeVisible();
+  await expect(page.getByText(/übrig von 1\.100,00\s€ zum Einkaufen\./)).toBeVisible();
+  await expect(page.getByText(/Gespart am Monatsende|Eine Vorhersage/).first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sparen pro Monat" })).toBeVisible();
+
+  // The Spending page shows the budget for the month.
+  await page.goto(`/spending?month=${month}`);
+  await expect(page.getByText(/übrig von 1\.100,00\s€ zum Einkaufen\./)).toBeVisible();
+  await expect(page.getByText(/^60,00\s€ ausgegeben bis heute/)).toBeVisible();
+
+  // The next month starts with the same numbers, until it is saved.
+  await page.getByRole("link", { name: "Plan ändern" }).click();
+  await page.getByRole("link", { name: /^Nächster Monat/ }).click();
+  await expect(page.getByText(/^Aus dem .* übernommen$/)).toBeVisible();
+  await expect(page.getByLabel("Einkommen Zeile 1 Betrag")).toHaveValue("2500");
+  await expect(page.getByLabel("Fixkosten Zeile 2 Bezeichnung")).toHaveValue("Strom");
+
+  // The plan is part of the Excel export.
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load((await (await request.get("/api/export")).body()) as unknown as ArrayBuffer);
+  expect(book.getWorksheet("Monatspläne")!.rowCount).toBe(5); // header, Gehalt, Sparziel, Miete, Strom
+
+  expect((await request.put("/api/plans/2027-13", { data: { savingGoalCents: 0, income: [], fixed: [] } })).status()).toBe(400);
+  expect((await request.put(`/api/plans/${month}`, { data: { savingGoalCents: -1, income: [], fixed: [] } })).status()).toBe(400);
+  expect((await request.delete(`/api/plans/${month}`)).status()).toBe(200);
   await deleteEverything(request);
 });
 

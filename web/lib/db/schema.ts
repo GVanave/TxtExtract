@@ -4,6 +4,7 @@ import {
   char,
   check,
   date,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -137,4 +138,39 @@ export const categoryMemory = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.userId, t.storeId, t.productKey] }), index("category_memory_key").on(t.userId, t.productKey)],
+);
+
+/** A month's plan ("Monatsplan"): how much the user wants to save. Income and fixed costs are in `budget_lines`. */
+export const monthPlans = pgTable(
+  "month_plans",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** "2027-01" */
+    month: char("month", { length: 7 }).notNull(),
+    savingGoalCents: integer("saving_goal_cents").notNull().default(0),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.month] }), check("month_plans_saving", sql`${t.savingGoalCents} >= 0`)],
+);
+
+/** One income or fixed-cost line of a month's plan, e.g. "Gehalt 2.500 €" or "Miete 700 €". */
+export const budgetLines = pgTable(
+  "budget_lines",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id").notNull(),
+    month: char("month", { length: 7 }).notNull(),
+    kind: text("kind").notNull(),
+    label: text("label").notNull(),
+    amountCents: integer("amount_cents").notNull(),
+    position: smallint("position").notNull(),
+  },
+  (t) => [
+    foreignKey({ columns: [t.userId, t.month], foreignColumns: [monthPlans.userId, monthPlans.month] }).onDelete("cascade"),
+    index("budget_lines_plan").on(t.userId, t.month),
+    check("budget_lines_kind", sql`${t.kind} IN ('income','fixed')`),
+    check("budget_lines_amount", sql`${t.amountCents} > 0`),
+  ],
 );
