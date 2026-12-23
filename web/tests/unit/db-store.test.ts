@@ -18,7 +18,7 @@ beforeAll(async () => {
 }, 60_000);
 
 beforeEach(async () => {
-  await db.execute(sql`TRUNCATE users, stores, store_aliases, receipts, receipt_items, category_memory CASCADE`);
+  await db.execute(sql`TRUNCATE users, stores, store_aliases, receipts, receipt_items, category_memory, month_plans, budget_lines CASCADE`);
   me = await store.userId("me@example.com");
 });
 
@@ -168,5 +168,75 @@ describe("ReceiptStore", () => {
 
   it("requires a date", async () => {
     await expect(store.save(me, { ...LIDL, date: null }, meta)).rejects.toThrow("date");
+  });
+});
+
+/** Works with either driver's result shape. */
+async function count(query: ReturnType<typeof sql>): Promise<number> {
+  const result = (await db.execute(query)) as unknown as { rows?: { n: number }[] } | { n: number }[];
+  const rows = Array.isArray(result) ? result : (result.rows ?? []);
+  return Number(rows[0]?.n);
+}
+
+describe("monthly plans", () => {
+  const plan = {
+    savingGoalCents: 50_000,
+    income: [
+      { label: "Gehalt", amountCents: 250_000 },
+      { label: " ", amountCents: 20_000 },
+    ],
+    fixed: [
+      { label: "Miete", amountCents: 70_000 },
+      { label: "Strom", amountCents: 6_000 },
+    ],
+  };
+
+  it("saves, reads back in order, and replaces a plan", async () => {
+    expect(await store.getPlan(me, "2027-01")).toBeNull();
+    const saved = await store.savePlan(me, "2027-01", plan);
+    expect(saved).toEqual({
+      month: "2027-01",
+      savingGoalCents: 50_000,
+      income: [
+        { label: "Gehalt", amountCents: 250_000 },
+        { label: "Einkommen", amountCents: 20_000 }, // a line without a name gets one
+      ],
+      fixed: plan.fixed,
+    });
+    const changed = await store.savePlan(me, "2027-01", { savingGoalCents: 0, income: [plan.income[0]], fixed: [] });
+    expect(changed).toEqual({ month: "2027-01", savingGoalCents: 0, income: [plan.income[0]], fixed: [] });
+  });
+
+  it("finds the latest earlier plan and sums each month", async () => {
+    await store.savePlan(me, "2026-11", { ...plan, savingGoalCents: 10_000 });
+    await store.savePlan(me, "2026-12", plan);
+    await store.savePlan(me, "2027-02", { savingGoalCents: 0, income: [], fixed: [] });
+    expect((await store.previousPlan(me, "2027-01"))?.month).toBe("2026-12");
+    expect(await store.previousPlan(me, "2026-11")).toBeNull();
+    expect(await store.planTotals(me)).toEqual([
+      { month: "2026-11", savingGoalCents: 10_000, incomeCents: 270_000, fixedCents: 76_000 },
+      { month: "2026-12", savingGoalCents: 50_000, incomeCents: 270_000, fixedCents: 76_000 },
+      { month: "2027-02", savingGoalCents: 0, incomeCents: 0, fixedCents: 0 },
+    ]);
+    expect((await store.listPlans(me)).map((p) => p.month)).toEqual(["2026-11", "2026-12", "2027-02"]);
+  });
+
+  it("deletes a plan with its lines", async () => {
+    await store.savePlan(me, "2027-01", plan);
+    expect(await store.deletePlan(me, "2027-01")).toBe(true);
+    expect(await store.getPlan(me, "2027-01")).toBeNull();
+    expect(await store.deletePlan(me, "2027-01")).toBe(false);
+    expect(await count(sql`SELECT count(*)::int AS n FROM budget_lines`)).toBe(0);
+  });
+
+  it("keeps users apart and disappears with the user", async () => {
+    await store.savePlan(me, "2027-01", plan);
+    const other = await store.userId("partner@example.com");
+    expect(await store.getPlan(other, "2027-01")).toBeNull();
+    expect(await store.deletePlan(other, "2027-01")).toBe(false);
+    expect(await store.planTotals(other)).toEqual([]);
+
+    await db.execute(sql`DELETE FROM users WHERE id = ${me}`);
+    expect(await count(sql`SELECT count(*)::int AS n FROM month_plans`)).toBe(0);
   });
 });

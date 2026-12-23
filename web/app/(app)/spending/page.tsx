@@ -1,12 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
+import { BudgetCard, PlanPrompt } from "@/components/budget";
 import { DayChart } from "@/components/day-chart";
 import { ExportButton } from "@/components/export-button";
 import { ChartIcon } from "@/components/icons";
 import { ReceiptList } from "@/components/receipt-list";
 import { CategoryBreakdown, MonthChart, MonthHeadline } from "@/components/spending";
 import { button, EmptyState, PageHeader } from "@/components/ui";
+import { budgetSummary } from "@/lib/budget";
 import { daysInMonth, isMonth, monthOf, shiftMonth, todayIso } from "@/lib/dates";
 import { monthLabel, monthName } from "@/lib/format";
 import { categoryBreakdown, categoryProducts, chartMonths, dailyTotals, monthExtras, monthSummary } from "@/lib/month-stats";
@@ -19,23 +21,29 @@ export default async function SpendingPage(props: PageProps<"/spending">) {
   const today = todayIso();
 
   const result = await loadPageData(async ({ store, userId }) => {
-    const read = (month: string) => Promise.all([store.list(userId, { month }), store.list(userId, { month: shiftMonth(month, -1) })]);
+    const read = (month: string) =>
+      Promise.all([store.list(userId, { month }), store.list(userId, { month: shiftMonth(month, -1) }), store.getPlan(userId, month)]);
     // Everything is read at once. Without a month in the address the newest month with receipts is shown, which is
     // nearly always the current one: read that right away and only read again if the guess was wrong.
     const guess = isMonth(params.month) ? params.month : monthOf(today);
     const [totals, guessed] = await Promise.all([store.monthTotals(userId), read(guess)]);
     const chart = chartMonths(totals, today);
     const month = isMonth(params.month) ? params.month : (chart.bars.at(-1)?.month ?? guess);
-    const [receipts, previous] = month === guess ? guessed : await read(month);
-    return { chart, month, receipts, previous };
+    const [receipts, previous, plan] = month === guess ? guessed : await read(month);
+    return { chart, month, receipts, previous, plan };
   });
   if (!result.ok) return result.message;
-  const { chart, month, receipts, previous } = result.data;
+  const { chart, month, receipts, previous, plan } = result.data;
+  const planLink = (
+    <Link href={`/plan?month=${month}`} className={button.secondary}>
+      Monatsplan
+    </Link>
+  );
 
   if (chart.bars.length === 0) {
     return (
       <>
-        <PageHeader title="Ausgaben" subtitle="Hier siehst du, wofür du im Supermarkt Geld ausgibst." />
+        <PageHeader title="Ausgaben" subtitle="Hier siehst du, wofür du im Supermarkt Geld ausgibst." action={planLink} />
         <EmptyState icon={<ChartIcon size={28} />} title="Noch keine Ausgaben">
           <p>Sobald du Kassenbons speicherst, erscheinen sie hier.</p>
           <Link href="/" className={`${button.primary} mt-4`}>
@@ -58,9 +66,10 @@ export default async function SpendingPage(props: PageProps<"/spending">) {
 
   return (
     <>
-      <PageHeader title="Ausgaben" subtitle="Tippe auf einen Monat, um zu sehen, wofür das Geld ausgegeben wurde." />
+      <PageHeader title="Ausgaben" subtitle="Tippe auf einen Monat, um zu sehen, wofür das Geld ausgegeben wurde." action={planLink} />
       <div className="space-y-4">
         <MonthChart bars={chart.bars} averageCents={chart.averageCents} selected={month} />
+        {plan ? <BudgetCard summary={budgetSummary(plan, summary.totalCents, today)} compact /> : <PlanPrompt month={month} />}
         <MonthHeadline summary={summary} averageCents={chart.averageCents} />
         <DayChart key={month} month={month} running={summary.partial !== null} {...dailyTotals(month, receipts, today)} />
         <CategoryBreakdown

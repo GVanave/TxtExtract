@@ -18,10 +18,10 @@ jemandem mit Datenschutz-Erfahrung gegenlesen lassen.
 |---|---|
 | Zugang | nur Google-Konten aus `ALLOWED_EMAILS` (Umgebungsvariable in Vercel) |
 | Trennung der Nutzer | eine Datenbank, jede Zeile gehört über `user_id` zu einem Konto; jede Abfrage filtert danach (`lib/db/store.ts`, Test „keeps users apart" in `tests/unit/db-store.test.ts`) |
-| Gespeichert | Kassenbon-Kopf (Shop, gedruckter Shopname, Filialadresse, Datum, Uhrzeit, Summe, Zahlungsart), alle Zeilen mit Kategorie, Geminis Rohantwort (`raw_extraction`), Kategorie-Korrekturen, E-Mail-Adresse |
+| Gespeichert | Kassenbon-Kopf (Shop, gedruckter Shopname, Filialadresse, Datum, Uhrzeit, Summe, Zahlungsart), alle Zeilen mit Kategorie, Geminis Rohantwort (`raw_extraction`), Kategorie-Korrekturen, E-Mail-Adresse, **Monatspläne: Einkommen, Sparziel, Fixkosten** (`month_plans`, `budget_lines`; besonders sensibel, in der Datenschutzerklärung nennen) |
 | Nicht gespeichert | das Foto; Kartennummern, IBAN, Kundenkartennummern (Prompt verbietet sie) |
 | Dienstleister | Vercel (Hosting, Funktionen standardmäßig in den USA, `iad1`), Neon (Postgres, Region prüfen), Google Gemini API (kostenloser Tarif: Inhalte dürfen zur Produktverbesserung genutzt werden) |
-| Nutzerrechte | Export als Excel ✓; einzelne Kassenbons löschen ✓; **Konto löschen fehlt** |
+| Nutzerrechte | Export als Excel ✓ (inkl. Monatspläne); einzelne Kassenbons löschen ✓; **Konto löschen fehlt** |
 | Logs | `console.error(...)` in `lib/api.ts`, `lib/page-data.tsx`, `app/api/extract/route.ts` schreibt ganze Fehlerobjekte in die Vercel-Logs; Datenbankfehler können dabei die Abfrage samt Werten (E-Mail, Produkte) enthalten |
 
 ## Pflicht vor dem ersten Gast
@@ -34,7 +34,7 @@ jemandem mit Datenschutz-Erfahrung gegenlesen lassen.
   - [ ] Gemini über **Vertex AI in `europe-west3` (Frankfurt)** statt kostenlosem API-Schlüssel (`@google/genai` unterstützt Vertex: `vertexai: true, project, location`); Zugangsdaten als Service-Account in Vercel. Fallback-Modelle und Retries (`lib/gemini.ts`) beibehalten
 - [ ] **T2 Konto-Seite** (`/account`)
   - [ ] „Alle Daten als Excel" (vorhandener Export)
-  - [ ] „Konto und alle Daten löschen": löscht die Zeile in `users`; alles andere hängt per `ON DELETE CASCADE` daran (prüfen und testen: `stores`, `store_aliases`, `receipts`, `receipt_items`, `category_memory`), danach abmelden
+  - [ ] „Konto und alle Daten löschen": löscht die Zeile in `users`; alles andere hängt per `ON DELETE CASCADE` daran (prüfen und testen: `stores`, `store_aliases`, `receipts`, `receipt_items`, `category_memory`, `month_plans`, `budget_lines`; für die Monatspläne gibt es den Test schon), danach abmelden
 - [ ] **T3 Einwilligung bei der ersten Anmeldung**
   - [ ] Spalten `users.consent_version` und `users.consent_at` (Migration)
   - [ ] Ohne aktuelle Einwilligung: Seite mit Kurzinfo, Link zur Datenschutzerklärung und Häkchen; vorher keine App-Nutzung

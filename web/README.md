@@ -15,9 +15,10 @@ instead of "are you sure?" questions.
 
 | Page | What it does |
 |------|--------------|
-| **Scannen** | *Kassenbon fotografieren* (opens the phone camera) or *Foto bzw. PDF hochladen*. Blurry photos get a warning first. No receipt? *Kein Kassenbon? Betrag eintippen* saves an amount by hand (no photo, no Gemini), always dated the day it is entered. Gemini extracts store, date, items, Pfand, discounts, total **and a category per product**. You can correct anything; the "lines add up to the total" check updates as you type. Duplicates are detected. |
-| **Einkäufe** | Everything saved, grouped by month. Open one to see its lines and change categories, or delete it (undo for a few seconds). **Als Excel herunterladen** downloads all receipts and lines (sheets *Einkäufe* and *Produkte*). |
-| **Ausgaben** | The last 5 months as bars (with the average of the finished months). Tap a month: total, trips, change vs the previous month (the running month is compared with the same days of the month before), a **day-by-day bar chart** (which days cost the most; tap a bar or use ‹ › to step through the shopping days), spending **by category**. Tap a category to see its products, with discounts counted against the product they belong to. Pfand is shown separately. |
+| **Scannen** | *Kassenbon fotografieren* (opens the phone camera) or *Foto bzw. PDF hochladen*. Blurry photos get a warning first. No receipt? *Kein Kassenbon? Betrag eintippen* saves an amount by hand (no photo, no Gemini), dated today or an earlier day you pick (for purchases from the past; future days are refused). Gemini extracts store, date, items, Pfand, discounts, total **and a category per product**. You can correct anything; the "lines add up to the total" check updates as you type. Duplicates are detected. |
+| **Einkäufe** | Everything saved, grouped by month. Open one to see its lines and change categories, or delete it (undo for a few seconds). **Als Excel herunterladen** downloads all receipts and lines (sheets *Einkäufe*, *Produkte* and *Monatspläne*). |
+| **Ausgaben** | The last 5 months as bars (with the average of the finished months). Tap a month: total, trips, change vs the previous month (the running month is compared with the same days of the month before), a **day-by-day bar chart** (which days cost the most; tap a bar or use ‹ › to step through the shopping days), spending **by category**. Tap a category to see its products, with discounts counted against the product they belong to. Pfand is shown separately. With a monthly plan, a **budget card** shows what is left, per day, and the forecast. |
+| **Monatsplan** (button on *Ausgaben*) | At the start of a month: **income** (one or more lines), **saving goal** and **fixed costs** (rent, electricity, phone…). Budget for shopping = income − saving goal − fixed costs; fixed costs count as paid on the 1st. During the month: what is left, what you can spend per day, and (from day 7) a forecast for the month end. Afterwards: **what you really saved** (income − fixed costs − purchases) against the goal, and a chart of the last months. A new month starts with the previous month's numbers (save to confirm). Past months can be filled in afterwards; you can plan one month ahead. |
 
 **Categories learn from you.** When you change a product's category (while reviewing or later on the receipt
 page), that choice is used automatically the next time the same product appears: from the same shop first,
@@ -52,6 +53,7 @@ each Vercel build (`scripts/migrate.mjs`).
 | `receipt_items` | line: product, Pfand, Leergut, discount…, with category and who chose it (`model` / `memory` / `user`) |
 | `categories` | the 10 fixed categories (`lib/categories.ts`) |
 | `category_memory` | your corrections: shop + printed product → category |
+| `month_plans` / `budget_lines` | monthly plan (saving goal) / its income and fixed-cost lines, in cents |
 
 A year of weekly shopping is well under 1 MB, far below the free plan's limit.
 
