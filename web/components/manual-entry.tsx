@@ -6,18 +6,25 @@ import { useRef, useState } from "react";
 import { CATEGORIES } from "@/lib/categories";
 import { parseAmount } from "@/lib/draft";
 import { dayLabel, euro } from "@/lib/format";
-import { MAX_MANUAL_AMOUNT } from "@/lib/manual";
+import { MAX_MANUAL_AMOUNT, MIN_MANUAL_DATE } from "@/lib/manual";
 import type { SavedReceipt } from "@/lib/receipt";
 
 import { CheckIcon, PencilIcon, Spinner } from "./icons";
 import { button, Card, input, Notice } from "./ui";
 
-/** A purchase without a receipt: amount (required), what and where (optional), category. Saved with today's date. */
-export function ManualEntryForm({ todayLabel }: { todayLabel: string }) {
+/** "Montag, 3. März" this year, "Montag, 3. März 2025" for other years. */
+const dayWithYear = (iso: string, today: string) => (iso.slice(0, 4) === today.slice(0, 4) ? dayLabel(iso) : `${dayLabel(iso)} ${iso.slice(0, 4)}`);
+
+/**
+ * A purchase without a receipt: amount (required), what and where (optional), category and the day (today unless an
+ * earlier day is picked, for purchases from the past).
+ */
+export function ManualEntryForm({ today }: { today: string }) {
   const [amount, setAmount] = useState("");
   const [what, setWhat] = useState("");
   const [store, setStore] = useState("");
   const [category, setCategory] = useState("");
+  const [date, setDate] = useState(today);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<SavedReceipt | null>(null);
@@ -31,12 +38,16 @@ export function ManualEntryForm({ todayLabel }: { todayLabel: string }) {
       amountInput.current?.focus();
       return;
     }
+    if (date && (date > today || date < MIN_MANUAL_DATE)) {
+      setError("Bitte wähle heute oder einen Tag davor.");
+      return;
+    }
     setSaving(true);
     setError(null);
     const response = await fetch("/api/receipts/manual", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ amount: value, what, store, category: category || null }),
+      body: JSON.stringify({ amount: value, what, store, category: category || null, date: date || today }),
     }).catch(() => null);
     const body = (await response?.json().catch(() => null)) as { saved?: SavedReceipt; error?: string } | null;
     setSaving(false);
@@ -47,6 +58,7 @@ export function ManualEntryForm({ todayLabel }: { todayLabel: string }) {
     setError(body?.error ?? "Speichern hat nicht geklappt. Bitte versuche es noch einmal.");
   }
 
+  // The chosen day stays, so several purchases from the same past day are quick to enter.
   function again() {
     setSaved(null);
     setAmount("");
@@ -63,7 +75,7 @@ export function ManualEntryForm({ todayLabel }: { todayLabel: string }) {
         </div>
         <h2 className="text-2xl font-semibold">Gespeichert</h2>
         <p className="mt-1 text-muted">
-          {saved.line_items[0]?.name} · {dayLabel(saved.date!)}
+          {saved.line_items[0]?.name} · {dayWithYear(saved.date!, today)}
         </p>
         <p className="tabular mt-3 text-4xl font-bold tracking-tight">{euro(saved.total)}</p>
         <div className="mt-6 flex w-full max-w-sm flex-col gap-3">
@@ -122,9 +134,13 @@ export function ManualEntryForm({ todayLabel }: { todayLabel: string }) {
           <input className={input} maxLength={80} placeholder="z. B. Bäckerei Müller" value={store} onChange={(e) => setStore(e.target.value)} />
         </label>
 
-        <p className="rounded-xl bg-surface-2 px-4 py-3 text-base">
-          <span className="font-semibold">Datum:</span> heute, {todayLabel}
-        </p>
+        <label className="block">
+          <span className="mb-1.5 block text-base font-semibold">Datum</span>
+          <input type="date" className={input} value={date} min={MIN_MANUAL_DATE} max={today} onChange={(e) => setDate(e.target.value)} />
+          <span className="mt-1.5 block text-sm text-muted">
+            {!date || date === today ? `Heute, ${dayLabel(today)}. Für einen früheren Einkauf ein anderes Datum wählen.` : dayWithYear(date, today)}
+          </span>
+        </label>
       </Card>
 
       {error && <Notice tone="danger" title="Nicht gespeichert">{error}</Notice>}

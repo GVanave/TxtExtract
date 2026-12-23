@@ -2,13 +2,17 @@ import "server-only";
 
 import ExcelJS from "exceljs";
 
+import type { MonthPlan } from "./budget";
 import { categoryName } from "./categories";
 import { LINE_TYPE_LABELS, type SavedReceipt } from "./receipt";
 
 const EURO = '#,##0.00 "€";-#,##0.00 "€"';
 
-/** An Excel file with an "Einkäufe" sheet (one row per receipt) and a "Produkte" sheet (one row per line). */
-export async function receiptsWorkbook(receipts: SavedReceipt[]): Promise<Buffer> {
+/**
+ * An Excel file with an "Einkäufe" sheet (one row per receipt), a "Produkte" sheet (one row per line) and, when there
+ * are any, a "Monatspläne" sheet (income, saving goal and fixed costs, one row each).
+ */
+export async function receiptsWorkbook(receipts: SavedReceipt[], plans: MonthPlan[] = []): Promise<Buffer> {
   const book = new ExcelJS.Workbook();
   book.creator = "Kassenbon";
   book.created = new Date();
@@ -77,7 +81,24 @@ export async function receiptsWorkbook(receipts: SavedReceipt[]): Promise<Buffer
     });
   }
 
-  for (const ws of [sheet, items]) {
+  const sheets = [sheet, items];
+  if (plans.length) {
+    const planSheet = book.addWorksheet("Monatspläne", { views: [{ state: "frozen", ySplit: 1 }] });
+    planSheet.columns = [
+      { header: "Monat", key: "month", width: 10 },
+      { header: "Art", key: "kind", width: 12 },
+      { header: "Bezeichnung", key: "label", width: 28 },
+      { header: "Betrag", key: "amount", width: 12, style: { numFmt: EURO } },
+    ];
+    for (const plan of plans) {
+      for (const l of plan.income) planSheet.addRow({ month: plan.month, kind: "Einkommen", label: l.label, amount: l.amountCents / 100 });
+      planSheet.addRow({ month: plan.month, kind: "Sparziel", label: "", amount: plan.savingGoalCents / 100 });
+      for (const l of plan.fixed) planSheet.addRow({ month: plan.month, kind: "Fixkosten", label: l.label, amount: l.amountCents / 100 });
+    }
+    sheets.push(planSheet);
+  }
+
+  for (const ws of sheets) {
     ws.getRow(1).font = { bold: true };
     ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: ws.columnCount } };
   }

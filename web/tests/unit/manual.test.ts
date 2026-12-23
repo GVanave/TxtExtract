@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { MANUAL_MODEL, MANUAL_STORE, manualEntrySchema, manualReceipt } from "@/lib/manual";
+import { MANUAL_MODEL, MANUAL_STORE, manualDateProblem, manualEntrySchema, manualReceipt } from "@/lib/manual";
 import { validateReceipt } from "@/lib/validation";
 
 // 23:30 UTC on 2 November is already 3 November in Germany.
@@ -13,9 +13,20 @@ describe("manual entries", () => {
     expect(r.time).toBe("00:30");
   });
 
-  it("ignore a date sent by the browser", () => {
-    const entry = manualEntrySchema.parse({ amount: 3, date: "2020-01-01" });
-    expect(manualReceipt(entry, NOW).date).toBe("2026-11-03");
+  it("can be dated on an earlier day, without a time", () => {
+    const entry = manualEntrySchema.parse({ amount: 3, date: "2025-03-14" });
+    expect(manualDateProblem(entry, NOW)).toBeNull();
+    expect(manualReceipt(entry, NOW)).toMatchObject({ date: "2025-03-14", time: null });
+    // Today picked explicitly behaves like no date.
+    expect(manualReceipt(manualEntrySchema.parse({ amount: 3, date: "2026-11-03" }), NOW)).toMatchObject({ date: "2026-11-03", time: "00:30" });
+    expect(manualReceipt(manualEntrySchema.parse({ amount: 3, date: "" }), NOW).date).toBe("2026-11-03");
+  });
+
+  it("refuse days in the future and dates that do not exist", () => {
+    const tomorrow = manualEntrySchema.parse({ amount: 3, date: "2026-11-04" }); // tomorrow in Germany
+    expect(manualDateProblem(tomorrow, NOW)).toMatch(/Zukunft/);
+    expect(() => manualReceipt(tomorrow, NOW)).toThrow();
+    for (const date of ["2026-02-30", "1999-12-31", "03.11.2026", "gestern"]) expect(manualEntrySchema.safeParse({ amount: 3, date }).success).toBe(false);
   });
 
   it("become one product line that adds up, so no warnings", () => {
