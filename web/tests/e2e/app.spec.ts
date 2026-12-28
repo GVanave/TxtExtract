@@ -278,6 +278,47 @@ test("monthly plan: income, saving goal, fixed costs and what is left", async ({
   await deleteEverything(request);
 });
 
+test("products: most money, most often, search, month and year", async ({ page, request }) => {
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin" }).format(new Date());
+  const month = today.slice(0, 7);
+  const year = today.slice(0, 4);
+  await seed(request, "MEDIAMARKT", today, [line("WASSERKOCHER", 59.99, { category: "household" })]);
+  for (let i = 0; i < 3; i++) await seed(request, "Bäckerei", today, [line("BREZEL", 2, { category: "bakery" }), line("MILCH", 1.09, { category: "dairy" })]);
+
+  await page.goto("/products");
+  await expect(page.getByRole("heading", { name: "Produkte", exact: true })).toBeVisible();
+  const glance = page.getByRole("region", { name: /^Auf einen Blick/ });
+  await expect(glance.getByText("Am meisten Geld")).toBeVisible();
+  await expect(glance.getByText(/^59,99\s€$/).first()).toBeVisible();
+  await expect(glance.getByText("3×")).toBeVisible();
+  await expect(glance.getByText("nur einmal gekauft")).toBeVisible();
+
+  const list = page.getByRole("list").filter({ has: page.getByText("WASSERKOCHER") }).last();
+  await expect(list.getByRole("listitem").first()).toContainText("WASSERKOCHER");
+  await page.getByRole("link", { name: "Nach Anzahl" }).click();
+  await expect(page).toHaveURL(/sort=times/);
+  await expect(page.getByRole("listitem").filter({ hasText: "gekauft" }).first()).toContainText(/BREZEL|MILCH/);
+
+  // Search by name: total, how often, average.
+  await page.getByRole("searchbox", { name: "Produkt suchen" }).fill("brez");
+  await page.getByRole("button", { name: "Suchen" }).click();
+  await expect(page).toHaveURL(/q=brez/);
+  await expect(page.getByText(/^6,00\s€$/).first()).toBeVisible();
+  await expect(page.getByText(/3× gekauft/).first()).toBeVisible();
+
+  // The year view shows the same product with a line per month.
+  await page.getByRole("link", { name: "Jahr", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`period=${year}`));
+  await expect(page.getByRole("heading", { name: year, exact: true })).toBeVisible();
+  await expect(page.getByRole("list", { name: "Pro Monat" })).toBeVisible();
+
+  await page.getByRole("link", { name: "Suche löschen" }).click();
+  await expect(page.getByText("Am häufigsten gekauft")).toBeVisible();
+  await page.goto(`/products?period=${month}&q=gibtsnicht`);
+  await expect(page.getByText(/^Kein Produkt mit „gibtsnicht“/)).toBeVisible();
+  await deleteEverything(request);
+});
+
 test("navigation fits the device", async ({ page, isMobile }) => {
   await page.goto("/");
   const bottomTabs = page.locator("nav.fixed");

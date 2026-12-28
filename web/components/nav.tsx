@@ -4,12 +4,13 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { signOut } from "next-auth/react";
 
-import { ChartIcon, Logo, LogoutIcon, ReceiptIcon, ScanIcon } from "./icons";
+import { ChartIcon, Logo, LogoutIcon, ReceiptIcon, ScanIcon, TagIcon } from "./icons";
 
 const TABS = [
   { href: "/", label: "Scannen", Icon: ScanIcon },
   { href: "/receipts", label: "Einkäufe", Icon: ReceiptIcon },
   { href: "/spending", label: "Ausgaben", Icon: ChartIcon },
+  { href: "/products", label: "Produkte", Icon: TagIcon },
 ];
 
 function isActive(pathname: string, href: string) {
@@ -66,7 +67,7 @@ export function BottomTabs() {
       aria-label="Hauptmenü"
       className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-surface/95 backdrop-blur pb-[env(safe-area-inset-bottom)] sm:hidden"
     >
-      <div className="grid grid-cols-3">
+      <div className="grid grid-cols-4">
         {TABS.map(({ href, label, Icon }) => (
           <Link
             key={href}
